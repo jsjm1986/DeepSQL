@@ -1,242 +1,582 @@
-# 项目名称：DeepSQL (Deep Semantic Query Logic)
+<p align="center">
+  <h1 align="center">DataPilot</h1>
+  <p align="center">
+    <strong>企业级 Agentic BI 平台 - 用自然语言驾驭数据</strong>
+  </p>
+  <p align="center">
+    基于 LangGraph 多 Agent 协作架构，实现从自然语言到数据洞察的端到端自动化
+  </p>
+</p>
 
-| 文档类型： | 版本： | 适用阶段： |
-| --- | --- | --- |
-| 技术架构规范 (Technical Specification) | V3.0 (Enterprise Edition - 2025 Standard) | 生产环境构建 (Production Build) |
+---
 
-## 0. 文档目的与范围
-- 目的：为 DeepSQL 的设计与开发提供可落地、唯一化的技术规范，覆盖架构、模块职责、接口、技术栈与风险。
-- 受众：架构师、后端/数据/前端工程师、DevOps、安全与测试。
-- 范围：生产级 Text-to-SQL + 可视化链路（LangGraph 1.x + DSPy + MCP + Skills（流程描述）+ E2B 沙箱），不含业务报表定义。
+## 为什么需要 DataPilot？
 
-## 1. 系统概述 (System Overview)
+传统 BI 工具面临的困境：
 
-### 1.1 建设目标
-本系统旨在构建一个企业级 Agentic BI (代理式商业智能) 平台，通过多智能体协作架构，解决复杂业务场景中的查数准确性、逻辑复杂性和结果呈现问题。系统需实现从“自然语言提问”到“交互式图表分析”的全链路自动化，并具备 自我修正 (Self-Correction) 与 歧义主动澄清 (Active Disambiguation) 能力。
+| 痛点 | 传统方案 | DataPilot 方案 |
+|------|---------|---------------|
+| **技术门槛高** | 需要掌握 SQL、理解数据模型 | 自然语言提问，零技术门槛 |
+| **查询歧义** | 用户猜测字段含义，结果不准确 | 智能歧义消解，主动澄清确认 |
+| **复杂查询** | 多表关联、嵌套查询难以编写 | 自动分解复杂逻辑，多路生成 |
+| **结果呈现** | 手动选择图表类型和配置 | AI 自动推荐最佳可视化方案 |
+| **错误处理** | 报错后用户无从下手 | 自愈机制，智能修正重试 |
 
-### 1.2 核心设计原则
-- 准确性优先：通过“记忆+雷达”双重校验，并引入 Human-in-the-loop (人机协同) 机制解决语义歧义。   
-- 逻辑严谨性：分解+多路生成+裁判博弈；复杂推理统一由 DeepSeek-V3.2 处理长链 SQL 逻辑。   
-- 协议标准化：全面采用 MCP (Model Context Protocol) 暴露数据与工具，解耦模型与基础设施。   
-- CodeAct 可视化：采用 Python 代码生成范式替代静态 JSON 配置，提升数据清洗与复杂图表生成的灵活性。   
-- 安全零信任：内置成本熔断，所有生成代码强制在 E2B 沙箱执行。   
-- 自进化能力：引入 DSPy 自动编译 Prompt/CoT，结合验证集迭代优化。
+**DataPilot 的核心价值**：让业务人员像与数据分析师对话一样，用自然语言探索数据，获得准确、可视化的洞察结果。
 
-## 2. 系统总体架构 (System Architecture)
-系统采用 LangGraph Supervisor 多智能体编排架构，结合 MCP 工具协议与 E2B 沙箱。Supervisor 作为总控大脑，维护全局状态 (State)，根据任务复杂度动态调度各垂直领域的 Agent。
+---
 
-### 2.1 角色职责定义
-| 模块名称 | 角色代号 | 核心职责 (Responsibilities) | 输入 (Input) | 输出 (Output) |
-| --- | --- | --- | --- | --- |
-| Supervisor | 总控大脑 | 意图识别、任务路由、状态管理、人机交互中断 (Interrupt) | 用户 Query | 最终响应 / 澄清追问 |
-| Ambi-Resolver | 歧义消除者 | 检测模糊概念，生成多选项反问用户 | Query + Schema | 明确意图 / 澄清选项 |
-| Data Sniper | 侦察兵 | Schema 剪枝、高基数值检索 (Value Retrieval)，MCP Client 调用 list_tables/get_ddl/search_values | Query + 全量 Schema | 精简 Schema + 值映射 |
-| Logic Architect | 构建者 | 基于 DSPy + MAC-SQL 分解策略生成多路 SQL（长链推理由 DeepSeek-V3.2 承担） | Schema + 映射表 | 候选 SQL 列表 |
-| The Judge | 裁判官 | 语法校验、逻辑评审、自修正反馈 (Self-Correction)，EXPLAIN 成本熔断 | 候选 SQL + 执行结果 | 获胜 SQL / 修正建议 |
-| Viz Expert | 图表专家 | CodeAct (Python) 数据清洗与绘图代码生成，在 E2B 沙箱执行 | Result Set | Python 绘图代码 |
+## 与其他 Text2SQL 项目对比
 
-### 2.2 核心数据流向 (Core Data Flow)
+| 特性 | DataPilot | 传统 Text2SQL | LangChain SQL Agent | Vanna.ai |
+|------|-----------|--------------|---------------------|----------|
+| **架构模式** | 多 Agent 协作 (LangGraph) | 单模型端到端 | 单 Agent + Tools | RAG + 单模型 |
+| **歧义处理** | Human-in-the-Loop 主动澄清 | 无/猜测 | 无 | 无 |
+| **错误恢复** | 三级自愈 + ReAct 推理 | 无/简单重试 | 简单重试 | 无 |
+| **元数据获取** | AI 自动提取 (SchemaIntrospector) | 手动配置 | 手动配置 | 手动训练 |
+| **Prompt 优化** | DSPy 自进化 | 手动调优 | 手动调优 | 需要训练数据 |
+| **可视化** | 双模式 (ECharts + CodeAct) | 无 | 无 | 基础图表 |
+| **缓存策略** | 语义缓存 (向量相似度) | 无/精确匹配 | 无 | 无 |
+| **复杂查询** | MAC-SQL 分解 + 多路生成 | 单次生成 | 单次生成 | 单次生成 |
+| **实时反馈** | WebSocket 进度追踪 | 无 | 无 | 无 |
+
+### DataPilot 的核心优势
+
+**1. 生产级可靠性**
+```
+传统方案: 用户提问 → 生成 SQL → 执行失败 → 用户困惑
+DataPilot: 用户提问 → 歧义检测 → 主动澄清 → 多路生成 → 自动修正 → 成功返回
+```
+
+**2. 零配置适应新数据库**
+- 传统方案需要 DBA 手动维护数据字典、编写示例 SQL
+- DataPilot 通过 SchemaIntrospector 自动提取元数据，即插即用
+
+**3. 持续自我优化**
+- 传统方案的 Prompt 需要人工迭代调优
+- DataPilot 通过 DSPy 自动收集成功案例，持续优化生成质量
+
+**4. 端到端解决方案**
+- 不仅生成 SQL，还提供可视化、洞察分析
+- 完整的前端界面，开箱即用
+
+---
+
+## 核心创新
+
+### 1. LLM-Native 设计哲学
+
+DataPilot 采用 **"LLM 优先"** 的设计理念，摒弃传统的硬编码规则：
+
+```
+传统方案：关键词匹配 → 规则引擎 → 模板填充
+DataPilot：语义理解 → LLM 推理 → 动态生成
+```
+
+**关键实现**：
+- **SchemaIntrospector**：动态提取数据库元信息（表结构、时间字段、枚举值）
+- **真实数据驱动**：使用样本值帮助 LLM 理解数据格式和业务语义
+- **配置化业务词汇**：支持加载行业特定术语，无需修改代码
+
+#### AI 驱动的元数据生成
+
+传统方案需要 DBA 手动维护数据字典，DataPilot 通过 **SchemaIntrospector** 自动提取：
+
+```python
+# 自动识别时间字段（不依赖硬编码规则）
+TIME_TYPES = {
+    'mysql': ['date', 'datetime', 'timestamp'],
+    'postgresql': ['date', 'timestamp', 'timestamptz'],
+    ...
+}
+
+# 自动提取枚举值（distinct_count <= 50 的列）
+if column.distinct_count <= 50:
+    column.is_enum_like = True
+    column.sample_values = [...]  # 自动获取所有可选值
+```
+
+**生成的上下文示例**：
+```
+## 表: orders
+   行数: 125,000
+   列:
+   - id (int) [主键]
+   - status (varchar) [枚举]
+     可选值: ['pending', 'paid', 'shipped', 'completed']
+   - created_at (datetime) [时间字段]
+   - customer_id (int) [外键 -> customers.id]
+```
+
+LLM 根据这些真实元数据生成 SQL，而非依赖预设规则
+
+### 2. 多 Agent 协作架构
+
+基于 **LangGraph 1.x** 构建的 Supervisor Pattern 多智能体系统：
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        Supervisor (总控大脑)                      │
+│  ┌─────────────┬─────────────┬─────────────┬─────────────┐     │
+│  │ 意图识别    │ 任务路由    │ 状态管理    │ 人机交互    │     │
+│  └─────────────┴─────────────┴─────────────┴─────────────┘     │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+        ┌─────────────────────┼─────────────────────┐
+        ▼                     ▼                     ▼
+┌───────────────┐    ┌───────────────┐    ┌───────────────┐
+│  AmbiResolver │    │  DataSniper   │    │LogicArchitect │
+│   歧义消解    │    │   数据侦察    │    │   SQL构建     │
+└───────────────┘    └───────────────┘    └───────────────┘
+                              │
+        ┌─────────────────────┼─────────────────────┐
+        ▼                     ▼                     ▼
+┌───────────────┐    ┌───────────────┐    ┌───────────────┐
+│    Judge      │    │   VizExpert   │    │  CacheCheck   │
+│   执行校验    │    │   可视化专家   │    │   缓存检查    │
+└───────────────┘    └───────────────┘    └───────────────┘
+```
+
+**三级复杂度路由**：
+| 复杂度 | 路由策略 | 适用场景 |
+|--------|---------|---------|
+| 简单 | 串行流程 | 单表查询、简单聚合 |
+| 中等 | 并行执行 | 多表关联、标准分析 |
+| 复杂 | ReAct 推理 | 嵌套查询、多步推理 |
+
+### 3. Human-in-the-Loop 原生支持
+
+利用 LangGraph 的 `interrupt()` 机制，实现优雅的人机协作：
+
+```python
+# 当检测到歧义时，工作流自动中断等待用户确认
+if ambiguity_detected:
+    return interrupt({
+        "question": "您指的 Q1 是？",
+        "options": ["自然年 (1-3月)", "财年 (4-6月)"]
+    })
+```
+
+**5 种歧义类型智能识别**：
+- `time` - 时间范围歧义（Q1、上月、近期）
+- `metric` - 指标定义歧义（销售额、GMV、营收）
+- `scope` - 数据范围歧义（全部、有效、已完成）
+- `granularity` - 粒度歧义（按天、按周、按月）
+- `entity` - 实体歧义（产品名、客户名的模糊匹配）
+
+### 4. 双模式可视化引擎
+
+**ECharts 快速模式**：
+- LLM 直接生成 ECharts JSON 配置
+- 支持 12 种标准图表类型
+- 毫秒级响应，稳定可靠
+
+**CodeAct 智能模式**：
+- LLM 生成 Python 代码（pandas + plotly/pyecharts）
+- 支持复杂数据清洗和自定义可视化
+- E2B 安全沙箱执行，隔离风险
+
+```
+用户: "对比各区域销售趋势，标注异常点"
+
+CodeAct 模式自动生成:
+├── 数据清洗 (空值处理、类型转换)
+├── 异常检测 (IQR/Z-score)
+├── 趋势计算 (移动平均)
+└── 图表生成 (带标注的多系列折线图)
+```
+
+### 5. 语义缓存系统
+
+**双重匹配策略**：
+```
+查询请求 ──┬── 精确匹配 (哈希) ──→ 命中 → 直接返回
+           │
+           └── 语义匹配 (向量相似度 ≥ 0.85) ──→ 命中 → 返回相似结果
+                                              │
+                                              └── 未命中 → 执行完整流程
+```
+
+**多层存储架构**：
+| 层级 | 存储 | 用途 |
+|------|------|------|
+| L1 | 内存 | 热点查询快速响应 |
+| L2 | Redis | 分布式精确匹配 |
+| L3 | LanceDB | 向量语义检索 |
+
+### 6. DSPy 自进化系统
+
+DataPilot 集成 **DSPy** 框架，实现 Prompt 和 Few-shot 示例的自动优化：
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    自进化闭环                                │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│   用户查询 ──→ SQL 生成 ──→ 执行成功 ──→ 收集训练样本       │
+│       ↑                                        │            │
+│       │                                        ↓            │
+│   部署新模块 ←── 评估通过 ←── DSPy 优化 ←── 样本积累 ≥ 50   │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**核心组件**：
+
+| 组件 | 功能 |
+|------|------|
+| **TrainingDataCollector** | 自动收集成功查询作为训练数据 |
+| **SelfEvolutionEngine** | 协调数据收集、优化、部署的完整流程 |
+| **ModuleVersionManager** | 模块版本管理和回滚 |
+| **DSPyTrainer** | 支持 BootstrapFewShot、RandomSearch 等优化策略 |
+
+**自进化配置**：
+```python
+EvolutionConfig(
+    min_samples_for_evolution=50,    # 最少样本数触发优化
+    evolution_interval_hours=24,      # 自动进化间隔
+    accuracy_threshold=0.7,           # 部署阈值
+    rollback_on_degradation=True,     # 性能下降自动回滚
+)
+```
+
+**优化效果**：
+- 自动从用户查询中学习，无需人工标注
+- 持续优化 Prompt，提升 SQL 生成准确率
+- 版本管理支持 A/B 测试和快速回滚
+
+---
+
+## 系统架构
+
+### 完整工作流程
 
 ```mermaid
 graph TD
-    User[用户终端] --> Supervisor
-    
-    subgraph "S0: 交互与澄清层 (New)"
-        Supervisor -- "歧义检测" --> Ambi
-        Ambi -- "发现歧义" --> HumanLoop((用户确认))
-        HumanLoop -- "明确意图" --> Supervisor
+    User[用户] -->|自然语言| Gateway[API Gateway]
+    Gateway --> Cache{语义缓存}
+    Cache -->|命中| Response[返回结果]
+    Cache -->|未命中| Supervisor
+
+    subgraph "Agent 协作层"
+        Supervisor[Supervisor] --> Intent[意图分类]
+        Intent -->|需澄清| Ambi[AmbiResolver]
+        Ambi -->|中断| User
+        User -->|确认| Ambi
+        Ambi --> Sniper[DataSniper]
+        Intent -->|明确| Sniper
+        Sniper --> Architect[LogicArchitect]
+        Architect --> Judge[Judge]
+        Judge -->|失败| Architect
+        Judge -->|成功| Viz[VizExpert]
     end
 
-    subgraph "S1: 感知层"
-        Supervisor --> Sniper
-        Sniper --> VectorDB[(向量数据库)]
-        note1
+    subgraph "执行层"
+        Viz -->|ECharts| ECharts[配置生成]
+        Viz -->|CodeAct| Sandbox[E2B 沙箱]
+        Sandbox --> Python[Python 执行]
     end
-    
-    subgraph "S2: 决策层"
-        Sniper --> Architect[Logic Architect]
-        Architect -- "多路候选" --> Judge
-        Judge -- "错误/空结果" --> Architect
-        note2[循环: Error Feedback Loop]
-    end
-    
-    subgraph "S3: 执行与表现层"
-        Judge -- "获胜 SQL" --> DB[业务数据库]
-        DB -- "Raw Data" --> Viz[Viz Expert]
-        Viz -- "Python Code" --> Sandbox
-        Sandbox -- "Chart JSON/Image" --> Supervisor
-    end
-    
-    Supervisor --> User
-```
-- 说明：note1 表示感知层输出“实体映射 & Schema 子集”；note2 表示决策层的 Error Feedback Loop。
 
-## 3. 功能模块详细设计 (Detailed Design)
-
-### 3.1 模块一：增强型双驱输入引擎 (Enhanced Dual-Drive Engine)
-核心升级：引入高基数列 (High-Cardinality Columns) 的向量索引机制，解决“模糊搜索”准确率低的问题。
-
-输入：用户 Query、全量 Schema、向量库。输出：精简 Schema、Value Mapping。
-
-- Schema 剪枝 (Graph-based Pruning)：利用表间外键拓扑图，保留与核心实体表距离 <= 2 跳的关联表，避免上下文超长。
-- 语义值映射 (Value Vector Index)：针对高基数列（如 product_name, client_address），构建独立的向量索引；top-k=5，score 阈值建议 >0.7。
-- 流程：用户提问 "iPhone 15 销量" -> 检索向量库 -> 匹配数据库真实值 "IP15_PRO_MAX" -> 注入 Prompt。
-- 约束：禁止直连生产库；Schema/样本数据需脱敏；向量库仅存结构/枚举值，不存明文敏感字段。
-- 接口：通过 MCP Server 暴露 list_tables(), get_ddl(), search_values()，供 Data Sniper 调用。
-
-### 3.2 模块二：自愈式裁判系统 (Self-Healing Judge Pipeline)
-核心升级：从单纯的“拒绝执行”升级为“错误反馈与自我修正”。
-
-输入：候选 SQL + 执行结果 + DDL。输出：获胜 SQL / 修正建议。
-
-- Layer 1: 静态检查：SQL Injection Guard (sqlglot)，拦截 DROP/DELETE/UPDATE/DDL；检查表/列存在性；方言转换。
-- Layer 2: 动态反馈循环 (The Repair Loop)：事务内预执行，捕获错误上下文回传 Logic Architect；最大重试 3 次。
-- 成本熔断：MySQL rows_examined>1e6 或 cost>1e6 拒绝；Postgres cost>5e5 拒绝；检测全表扫描/笛卡尔积直接拒绝；仅允许 Read-Only 账号；熔断提示用户并可选降采样/缩表重试。
-
-### 3.3 模块三：CodeAct 可视化引擎 (CodeAct Visualization Engine)
-核心升级：放弃直接生成 JSON，改为生成并执行 Python 代码，提升灵活性。
-
-输入：Result Set，用户意图。输出：Python 绘图代码 + ECharts JSON + 洞察摘要。
-
-- 代码生成：LLM 生成 Python，使用 pandas 处理空值/时间格式/透视，pyecharts 或 plotly 生成图表；最终落地为 ECharts 配置（输出 HTML/Base64/JSON）。
-- 安全沙箱 (Secure Sandbox)：E2B Sandbox（唯一选型），禁网，CPU<0.5 vCPU，Memory<512MB，Timeout<10s，白名单依赖（pandas、numpy、pyecharts/plotly、json）；可按租户调节但须在配置中心登记。
-- 产出校验：生成图表前先对数据做非空/范围检查，防止空图或异常值误导。
-
-### 3.4 模块四：歧义消解 (Ambi-Resolver)
-功能：当 Logic Architect 发现用户提问有多种解释（例如 "Q1" 指 "自然年 Q1" 还是 "财年 Q1"）时，触发中断。
-
-- 触发条件：候选 SQL 逻辑差异过大；时间/区域/币种等多义字段；向量匹配置信度低。
-- 交互：生成结构化选项 {"question": "您指的 Q1 是？", "options": ["自然年 (1-3月)", "财年 (4-6月)"]}，用户选择后恢复执行。
-
-## 4. 接口协议定义 (Interface Protocols)
-
-### 4.1 Skills 与 MCP 的定位
-- Skills：侧重“如何做/业务流程”，以自然语言/YAML + 文档描述任务、策略、澄清话术与资源引用，按需加载以节省 token。
-- MCP：侧重“执行层/工具协议”，标准化暴露 DB/检索/执行等能力，保证跨平台互通与安全可观测。
-- 组合方式：用 Skills 组织流程与提示，用 MCP 提供受控的工具调用。
-- 兼容策略：所有工具层统一 MCP；若存在旧 Skills，同步提供 Skills → MCP 的对照，并在过渡期维护。
-
-### 4.2 Skills → MCP 对照表（DeepSQL）
-| Skills 名称 | 作用 | 对应 MCP 工具 |
-| --- | --- | --- |
-| schema_pruning | Schema 剪枝与上下文构建 | list_tables, get_ddl |
-| value_mapping | 高基数值检索/映射 | search_values |
-| readonly_query | 只读查询/采样 | read_only_query |
-| plan_explain | 成本计划获取 | plan_explain |
-
-### 4.3 Skills 最小模板（示例）
-```yaml
-name: schema_pruning
-description: "根据业务问题剪枝相关表与字段，生成上下文"
-resources:
-  - ./docs/schema_pruning/guide.md   # 仅在调用时加载，节省 token
-```
-Skills.md（同目录）：详细步骤/澄清话术/示例输入输出/注意事项；资源可选（样例 SQL/图示）。
-
-### 4.3 全局状态 (LangGraph State 示例)
-```json
-{
-  "query": "用户自然语言问题",
-  "schema_context": "剪枝后的 DDL",
-  "value_mapping": {"华东": "East China"},
-  "candidates": [{"id": "A", "sql": "SELECT ..."}],
-  "winner_sql": "SELECT ...",
-  "execution_plan": "EXPLAIN ...",
-  "result_preview": [{"ts": "2024-01", "amount": 123}],
-  "clarify_needed": false,
-  "retries": {"architect": 1, "judge": 0},
-  "human_handoff": false
-}
+    ECharts --> Response
+    Python --> Response
+    Response --> User
 ```
 
-### 4.4 MCP 工具接口 (必备)
-- `list_tables()`：返回表清单（含命名空间/注释），分页上限 200。
-- `get_ddl(table_name)`：返回表 DDL（脱敏），禁止返回数据。
-- `search_values(table_name, column, pattern, limit=20)`：模糊枚举高基数值。
-- `read_only_query(sql, row_limit=1000, timeout=5s)`：只读查询，强制行数上限与超时。
-- `plan_explain(sql)`：返回 EXPLAIN 计划（不执行），用于成本熔断。
-- 鉴权与安全：MCP Server 需鉴权（Token/MTLS），行数/分页硬限制；脱敏规则（敏感列过滤）；错误码标准化（4xx 参数/鉴权，5xx 服务）。
-- 客户端超时/重试：默认超时 5s，重试 2 次（退避），超限直接失败并提示用户。
+### Agent 职责矩阵
 
-### 4.5 Data Sniper 输出协议 (Updated)
-JSON
+| Agent | 职责 | 输入 | 输出 | 关键技术 |
+|-------|------|------|------|---------|
+| **CacheCheck** | 缓存检查 | 用户查询 | 缓存结果/未命中 | 语义向量检索 |
+| **IntentClassifier** | 意图分类 | 用户查询 | 意图类型+复杂度 | LLM 分类 |
+| **AmbiResolver** | 歧义消解 | 查询+Schema | 明确意图/澄清选项 | interrupt() |
+| **DataSniper** | Schema 侦察 | 查询+全量 Schema | 精简 Schema+值映射 | Rerank+图剪枝 |
+| **LogicArchitect** | SQL 生成 | Schema+映射 | 候选 SQL 列表 | DSPy+MAC-SQL |
+| **Judge** | 执行校验 | SQL+执行结果 | 获胜 SQL/修正建议 | EXPLAIN 分析 |
+| **VizExpert** | 可视化 | 结果集 | 图表配置/代码 | ECharts/CodeAct |
 
-```json
-{
-  "relevant_tables": ["orders", "products"],
-  "value_mappings": {
-    "iphone 15": {
-      "db_value": "IP15_PRO_MAX",
-      "column": "product_code",
-      "score": 0.92
-    }
-  },
-  "warnings": []
-}
+---
+
+## 技术栈
+
+### 后端
+| 组件 | 技术选型 | 选型理由 |
+|------|---------|---------|
+| 工作流编排 | LangGraph 1.x | 原生支持 interrupt、Store、Command |
+| 提示优化 | DSPy | 自动 Prompt/CoT 优化，替代手写模板 |
+| 向量存储 | LanceDB | 轻量级、支持持久化、无需额外服务 |
+| 代码沙箱 | E2B | 云端隔离执行、资源限制、安全可控 |
+| LLM 推理 | DeepSeek-V3 | 长链推理能力强、成本效益高 |
+| Web 框架 | FastAPI | 异步支持、自动文档、类型安全 |
+| 缓存 | Redis | 分布式缓存、发布订阅 |
+
+### 前端
+| 组件 | 技术选型 | 选型理由 |
+|------|---------|---------|
+| 框架 | React 18 + TypeScript | 类型安全、生态丰富 |
+| 状态管理 | Zustand | 轻量、支持持久化 |
+| UI 组件 | Ant Design | 企业级组件库 |
+| 图表 | ECharts | 功能强大、配置灵活 |
+| 实时通信 | WebSocket | 低延迟、双向通信 |
+
+---
+
+## 快速开始
+
+### 环境要求
+- Python 3.11+
+- Node.js 18+
+- Redis (可选，用于分布式缓存)
+
+### 1. 克隆项目
+```bash
+git clone https://github.com/your-org/datapilot.git
+cd datapilot
 ```
 
-### 4.6 Viz Expert 交付协议 (CodeAct Mode)
-JSON
+### 2. 后端配置
+```bash
+# 创建虚拟环境
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
 
-```json
-{
-  "strategy": "python_execution",
-  "code": "import pandas as pd\nimport plotly.express as px\n...",
-  "execution_result": {
-    "chart_json": "{...}", 
-    "insight_text": "数据表明周末销售额比工作日高 40%。"
-  }
-}
+# 安装依赖
+pip install -e .
+
+# 配置环境变量
+cp .env.example .env
+# 编辑 .env 文件
+
+# 启动服务
+python -m uvicorn src.deepsql.main:app --host 0.0.0.0 --port 8000
 ```
 
-## 5. 技术栈与环境 (Tech Stack)
-| 组件类别 | 选型 | 版本/来源 | 说明 |
-| --- | --- | --- | --- |
-| 编排框架 | LangGraph 1.x (Supervisor + Checkpointer) | >=1.0.0 | Supervisor 调度多 Agent，状态持久化（Postgres）+ LangSmith Trace。 |
-| 大模型 | DeepSeek-V3.2（唯一） | API/私有部署 | 统一承担路由、澄清与长链 SQL 推理。 |
-| 推理优化 | DSPy | >=1.0 | Signature + 验证集自动 Prompt/CoT 优化，替代手写 PromptTemplate。 |
-| 向量检索 | Qdrant | >=1.8 | HNSW + Hybrid 检索，高基数列分库索引，支持分片与副本。 |
-| 嵌入模型 | text-embedding-3-large | OpenAI API | Schema 与值索引统一向量空间。 |
-| 安全沙箱 | E2B Sandbox | 最新 SDK | 统一隔离执行（禁网、限时、限内存），通过 SDK 调用。 |
-| SQL 解析 | SQLGlot + EXPLAIN 成本熔断 | 最新稳定 | AST 防注入、方言转换，rows/cost 超阈值拒绝。 |
-| 前端图表 | Apache ECharts | 5.x | 由 Pyecharts/Plotly 生成标准配置。 |
-| 缓存与存储 | Redis 7.x + MinIO-S3 | 7.x / 最新 | Semantic Cache、Tool 调用缓存，存储中间产物。 |
-| 监控与可观测 | LangSmith + Prometheus/Grafana | 最新 | 链路追踪、指标与日志审计。 |
-| 工具协议 | MCP | 2025-06 规范 | 统一封装 DB/检索/执行工具，解耦模型与基础设施。 |
+### 3. 前端配置
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-## 6. 开发实施计划 (Updated)
-- 阶段一：基础骨架
-  - 搭建 LangGraph 1.x Supervisor + Checkpointer（Postgres），接入 LangSmith 追踪。
-  - 部署 E2B 沙箱，打通 Python 执行链路。
-  - 接入监控与安全底座：Prometheus/Grafana 基线看板，审计日志链路，PII 脱敏策略落地。
-  - 审计字段要求：模型调用散列、工具名、SQL 哈希、用户/租户 ID、耗时、行数、错误码；日志保留≥90天。
-  - 验收标准 (DoD)：LangGraph 工作流可运行；E2B 任务成功率≥99%；审计日志完整；基础监控与告警联通。
-- 阶段二：双驱感知
-  - 实现 Data Sniper，构建 Value Vector Index 处理高基数数据（Qdrant）。
-  - 完成 Schema 剪枝与映射管线的评测集与阈值设定。
-  - 验收标准：≥200 条问答-SQL/Schema 覆盖集；剪枝召回率≥90%、精确率≥80%；高基数映射 top-1 命中率≥70%、top-3≥90%；MCP 工具覆盖 list_tables/get_ddl/search_values。
-- 阶段三：博弈与修正
-  - 基于 DSPy 构建 Logic Architect，准备 ≥200 组问答-SQL 验证集，跑自动 Prompt/CoT 优化（统一使用 DeepSeek-V3.2 处理复杂推理）。
-  - 开发 The Judge 的 Error Feedback Loop；接入 Ambi-Resolver 前端交互。
-  - 引入 Semantic Cache（Redis）：相似 Query 命中直接返回，未命中走全链路；相似度阈值建议 ≥0.85，TTL 10-30 分钟，LRU 逐出，命中失败回退全链路。
-  - 验收标准：逻辑准确率（EX 指标）≥90%；自愈循环收敛率≥80%；Ambi-Resolver 触发与恢复链路通过端到端测试；缓存命中正确率 100%（不返错结果）。
-- 阶段四：生产化加固
-  - 实施 Prompt Injection 防御测试、EXPLAIN 成本熔断策略压测；设置 recursion_limit=10，连续失败 3 次转人工。
-  - 全链路性能与成本压测（k6/Locust），审计与告警联调（Prometheus/Grafana）。
-  - 固定成本阈值：EXPLAIN rows_examined > 1e6 或 cost 超阈值即拒绝；E2B 资源上限 CPU<0.5 vCPU, Memory<512MB, Timeout<10s。
-  - 回滚/人工兜底：触发条件（连续 3 次失败或熔断超限/澄清无解）；Supervisor 记录失败上下文，转人工处理路径可回放状态继续执行。
-  - 验收标准：QPS/延迟/成本指标达标；安全红队测试通过；告警漏报=0；人工兜底链路可用；缓存/熔断/沙箱降级行为通过脚本验证。
+### 4. 访问应用
+- 前端界面: http://localhost:5173
+- API 文档: http://localhost:8000/docs
 
-## 7. 风险与规避 (Risk Control)
-- 代码执行风险 (RCE)：
-  - 规避：严格限制 Viz Expert 生成代码的 import 库白名单（仅限 pandas, numpy, pyecharts/plotly）；统一在 E2B 沙箱隔离执行，禁网、限时限内存。   
-- SQL 注入与删库：
-  - 规避：数据库账号仅赋予 SELECT 权限（Read-Only）；Judge 层强制进行 AST 解析，拦截所有 DDL/DML 语句 。   
-- Token 成本失控：
-  - 规避：引入 Semantic Cache (语义缓存)，对相似 Query 直接返回历史结果，不再调用 LLM 。   
-- 数据泄露与合规：
-  - 规避：Schema/样本数据脱敏，向量库不存敏感字段；审计模型调用、SQL 下发、沙箱日志；敏感列返回前统一遮蔽。
-- 可观测性缺失：
-  - 规避：LangSmith 跟踪每条链路；Prometheus/Grafana 监控沙箱资源、LLM 延迟与错误率；异常自动告警。
-- 死循环与无限重试：
-  - 规避：Supervisor recursion_limit=10；Logic Architect 连续失败 3 次转人工；The Judge 预执行失败即返回错误上下文，不进入无限再生。
+### 环境变量说明
+
+```env
+# LLM 配置
+OPENAI_API_KEY=your-api-key
+OPENAI_BASE_URL=https://api.deepseek.com/v1
+LLM_MODEL=deepseek-chat
+
+# 数据库配置
+DATABASE_URL=postgresql://user:pass@localhost:5432/dbname
+
+# 缓存配置
+REDIS_URL=redis://localhost:6379
+SEMANTIC_CACHE_ENABLED=true
+SEMANTIC_CACHE_THRESHOLD=0.85
+
+# 沙箱配置 (CodeAct 模式)
+E2B_API_KEY=your-e2b-key
+
+# 安全配置
+JWT_SECRET_KEY=your-secret-key
+```
+
+---
+
+## 使用示例
+
+### 基本查询
+```
+用户: 查询上个月销售额最高的前10个产品
+
+执行流程:
+[CacheCheck]      检查缓存 ────────────────── 未命中
+[IntentClassifier] 识别意图 ────────────────── 数据查询 (简单)
+[DataSniper]      定位表 ──────────────────── products, sales
+[LogicArchitect]  生成 SQL ─────────────────── SELECT ... ORDER BY ... LIMIT 10
+[Judge]           执行校验 ────────────────── 通过 (10 rows, 23ms)
+[VizExpert]       生成图表 ────────────────── 柱状图
+
+结果: 数据表格 + 柱状图 + SQL 语句
+```
+
+### 歧义消解
+```
+用户: 查询 Q1 销售数据
+
+[AmbiResolver] 检测到时间歧义
+
+DataPilot: 请问您指的 Q1 是？
+  ○ 自然年 Q1 (1-3月)
+  ○ 财年 Q1 (4-6月)
+
+用户: 选择 "自然年 Q1"
+
+继续执行...
+```
+
+### 复杂查询 (ReAct 模式)
+```
+用户: 分析各区域销售趋势，找出增长最快的区域，并预测下季度销售额
+
+[Supervisor] 复杂度评估 ──────────────────── 高复杂度，启用 ReAct
+
+ReAct 推理过程:
+  Thought: 需要分解为多个子任务
+  Action: decompose_task
+  Result: [区域销售汇总, 增长率计算, 趋势预测]
+
+  Thought: 先获取区域销售数据
+  Action: generate_sql (区域销售汇总)
+  Result: SQL_1 生成成功
+
+  Thought: 计算同比增长率
+  Action: generate_sql (增长率计算)
+  Result: SQL_2 生成成功
+
+  Thought: 执行并验证
+  Action: execute_sql
+  Result: 数据获取成功
+
+  Thought: 生成可视化和预测
+  Action: visualize (CodeAct 模式)
+  Result: 趋势图 + 预测曲线
+
+最终结果: 多图表组合 + 洞察摘要
+```
+
+---
+
+## 工程实践
+
+### 错误处理与自愈机制
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    三级自愈策略                          │
+├─────────────────────────────────────────────────────────┤
+│  Level 1: Agent 级重试                                  │
+│  ├── 每个 Agent 最多 3 次重试                           │
+│  └── 错误上下文传递给下次尝试                            │
+├─────────────────────────────────────────────────────────┤
+│  Level 2: Supervisor ReAct                              │
+│  ├── 失败后进入推理模式                                  │
+│  ├── 分析错误原因，调整策略                              │
+│  └── 调用其他 Agent 协助修复                             │
+├─────────────────────────────────────────────────────────┤
+│  Level 3: Human Handoff                                 │
+│  ├── 连续 3 次失败触发                                   │
+│  ├── 保存完整上下文                                      │
+│  └── 转人工处理，支持断点续执行                          │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 安全设计
+
+| 安全层 | 措施 |
+|--------|------|
+| SQL 注入防护 | SQLGlot AST 解析，拦截 DDL/DML |
+| 代码执行隔离 | E2B 沙箱，禁网、限时、限内存 |
+| 成本熔断 | EXPLAIN 分析，rows > 1M 拒绝执行 |
+| 数据脱敏 | Schema/样本数据自动脱敏 |
+| 权限控制 | 数据库只读账号，JWT 认证 |
+
+### 可观测性
+
+- **链路追踪**: LangSmith 全链路追踪
+- **指标监控**: Prometheus + Grafana
+- **审计日志**: 结构化日志，保留 90 天
+
+---
+
+## 项目结构
+
+```
+datapilot/
+├── src/deepsql/
+│   ├── api/                    # API 路由
+│   │   ├── main.py             # FastAPI 入口
+│   │   ├── query_routes.py     # 查询 API
+│   │   └── websocket.py        # WebSocket 处理
+│   ├── agents/                 # Agent 实现
+│   │   ├── ambi_resolver.py    # 歧义消解
+│   │   ├── data_sniper.py      # 数据侦察
+│   │   ├── logic_architect.py  # SQL 生成
+│   │   ├── judge.py            # 执行校验
+│   │   └── viz_expert.py       # 可视化
+│   ├── core/                   # 核心模块
+│   │   ├── graph.py            # LangGraph 工作流
+│   │   ├── state.py            # 全局状态
+│   │   ├── supervisor.py       # 中央协调器
+│   │   └── supervisor_react.py # ReAct 推理
+│   └── cache/                  # 缓存模块
+│       └── semantic_cache.py   # 语义缓存
+├── frontend/
+│   ├── src/
+│   │   ├── components/         # React 组件
+│   │   ├── pages/              # 页面
+│   │   ├── stores/             # Zustand 状态
+│   │   └── hooks/              # 自定义 Hooks
+│   └── package.json
+├── tests/                      # 测试
+├── deploy/                     # 部署配置
+└── pyproject.toml
+```
+
+---
+
+## 开发指南
+
+### 添加新 Agent
+
+1. 在 `src/deepsql/agents/` 创建 Agent 文件
+2. 继承 `BaseAgent`，实现 `run()` 方法
+3. 在 `core/graph.py` 注册节点
+4. 更新前端 Agent 状态展示
+
+### 运行测试
+```bash
+# 后端测试
+pytest tests/ -v
+
+# 前端测试
+cd frontend && npm test
+```
+
+### 代码规范
+```bash
+# 后端
+black src/ && ruff check src/
+
+# 前端
+cd frontend && npm run lint
+```
+
+---
+
+## 路线图
+
+- [x] 多 Agent 协作架构
+- [x] Human-in-the-Loop 歧义消解
+- [x] 双模式可视化引擎
+- [x] 语义缓存系统
+- [x] DSPy 自进化系统
+- [x] AI 驱动的元数据生成
+- [ ] 多数据源联邦查询
+- [ ] 自然语言报表定义
+- [ ] 移动端适配
+
+---
+
+## 许可证
+
+MIT License
+
+---
+
+<p align="center">
+  <strong>DataPilot</strong> - 让数据触手可及
+</p>
